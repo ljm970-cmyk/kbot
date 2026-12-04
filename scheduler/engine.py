@@ -1740,6 +1740,15 @@ class SchedulerEngine:
         if mode == "reverse":
             # 리버스 별지점 = 직전 5거래일 종가 평균
             closes = await self.kiwoom.get_recent_closes(ticker, exchange, 5)
+            # 가장 최근 종가가 시세의 전일종가(또는 장 마감 뒤엔 오늘 종가)와 맞아야 한다.
+            # 어긋나면 엉뚱한 날짜의 종가다 — 별지점을 만들지 않는다 (11/30~12/03 별지점 오류)
+            known = [float(quote.get("prev_close") or 0), float(quote.get("cur_price") or 0)]
+            if closes and not any(k > 0 and abs(closes[0] / k - 1) <= 0.005 for k in known):
+                logger.error("[%s] 리버스 별지점용 종가가 시세와 어긋남: %s vs %s", ticker, closes, known)
+                await self.notifier.send(
+                    f"🚨 [{ticker}] 리버스 별지점용 최근 종가가 시세와 맞지 않아 오늘 리버스 주문을 만들지 않습니다.\n"
+                    f"  조회된 최근 종가 {closes[0]:.2f} / 시세 전일종가 {known[0]:.2f}")
+                closes = []
         return MarketSnapshot(
             prev_close=quote["prev_close"],
             current_price=quote["cur_price"],

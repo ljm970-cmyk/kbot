@@ -243,6 +243,46 @@ def test_chart_price_has_no_sign_prefix():
 
 # ================================================================
 
+
+# ================================================================
+# 리버스 별지점용 최근 종가 — 2026-12-03 실측 버그
+# ================================================================
+
+def test_recent_closes_use_today_as_base_and_latest_first():
+    """usa06012 의 strt_dt 는 기준일(그 날부터 과거로). 20일 전 날짜를 넣어
+    11/13~11/09 종가로 리버스 별지점 60.43 을 만들었다 (실제 직전 5일 평균 39.19)."""
+    import asyncio
+    from datetime import datetime
+    from kiwoom.api_client import KiwoomAPIClient, completed_us_session_date
+    sent = {}
+    rows = [  # 일부러 뒤섞은 순서 + 장중 진행 중인 오늘 봉
+        {"dt": "20261127", "cur_prc": "36.57"}, {"dt": "20261202", "cur_prc": "42.10"},
+        {"dt": "20261125", "cur_prc": "32.02"}, {"dt": "20261201", "cur_prc": "45.67"},
+        {"dt": "20261130", "cur_prc": "39.60"}, {"dt": "20261124", "cur_prc": "32.60"},
+        {"dt": "29991231", "cur_prc": "99.99"},
+    ]
+    api = KiwoomAPIClient.__new__(KiwoomAPIClient)
+
+    async def request(api_id, path, body, **kw):
+        sent.update(body)
+        return {"output": rows}, {}
+    api.request = request
+    closes = asyncio.run(api.get_recent_closes("SOXL", "NY", 5))
+    assert sent["strt_dt"] == datetime.now().strftime("%Y%m%d")
+    assert closes == [42.10, 45.67, 39.60, 36.57, 32.02]
+    assert round(sum(closes) / 5, 2) == 39.19
+
+
+def test_completed_session_date_excludes_running_session():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from kiwoom.api_client import completed_us_session_date
+    ny = ZoneInfo("America/New_York")
+    assert completed_us_session_date(datetime(2026, 12, 3, 14, 0, tzinfo=ny)) == "20261202"   # 장중
+    assert completed_us_session_date(datetime(2026, 12, 3, 16, 30, tzinfo=ny)) == "20261203"  # 마감 뒤
+    assert completed_us_session_date(datetime(2026, 12, 3, 4, 2, tzinfo=ny)) == "20261202"    # 프리장
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

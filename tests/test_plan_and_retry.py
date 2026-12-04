@@ -620,6 +620,38 @@ def test_intraday_rescue_does_not_repeat_after_its_own_rejection():
     assert len(log) == n
 
 
+
+def _snap_engine(closes, prev_close, cur):
+    from scheduler.engine import SchedulerEngine
+    sent = []
+
+    class K:
+        async def get_quote(self, t, ex): return {"prev_close": prev_close, "cur_price": cur}
+        async def get_recent_closes(self, t, ex, n=5): return list(closes)
+
+    class N:
+        async def send(self, text): sent.append(text)
+    eng = SchedulerEngine.__new__(SchedulerEngine)
+    eng.kiwoom, eng.notifier = K(), N()
+    return eng, sent
+
+
+def test_reverse_snapshot_rejects_stale_closes():
+    """12/3 실측: 직전 5일 대신 11/13~11/09 종가가 들어와 별지점 60.43 — 최근 종가가 시세와 다르면 쓰지 않는다"""
+    eng, sent = _snap_engine([58.32, 65.53, 66.03, 56.06, 56.20], prev_close=42.10, cur=41.5)
+    m = asyncio.run(eng._market_snapshot("SOXL", "reverse"))
+    assert m.recent_closes == [] and sent and "맞지 않아" in sent[0]
+
+
+def test_reverse_snapshot_accepts_fresh_closes():
+    eng, sent = _snap_engine([42.10, 45.67, 39.60, 36.57, 32.02], prev_close=42.10, cur=41.5)
+    m = asyncio.run(eng._market_snapshot("SOXL", "reverse"))
+    assert m.recent_closes[0] == 42.10 and sent == []
+    # 장 마감 뒤(정산 시각)엔 오늘 종가가 cur_price 다
+    eng, sent = _snap_engine([41.80, 42.10, 45.67, 39.60, 36.57], prev_close=42.10, cur=41.80)
+    assert asyncio.run(eng._market_snapshot("SOXL", "reverse")).recent_closes and sent == []
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

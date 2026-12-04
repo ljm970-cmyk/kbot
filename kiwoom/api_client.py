@@ -211,6 +211,18 @@ def _pick_list(body: dict, *keys: str) -> list:
     return []
 
 
+def completed_us_session_date(now=None) -> str:
+    """마감이 끝난 가장 최근 미국 거래일 이하만 쓰기 위한 기준 (YYYYMMDD, 미국 동부 날짜).
+
+    장중에는 오늘 일봉이 진행 중인 값으로 올라온다 — 리버스 별지점(직전 5거래일 종가)에
+    섞이면 안 된다. 미국 동부 16:15 전이면 어제까지, 이후면 오늘까지.
+    """
+    from zoneinfo import ZoneInfo
+    et = (now or datetime.now(ZoneInfo("America/New_York"))).astimezone(ZoneInfo("America/New_York"))
+    d = et.date() if (et.hour, et.minute) >= (16, 15) else (et - timedelta(days=1)).date()
+    return d.strftime("%Y%m%d")
+
+
 def reserved_ok(proc: str, err_text: str) -> bool:
     """예약주문 처리내역이 정상 처리(실주문 전환 완료)를 뜻하는지."""
     proc = str(proc or "")
@@ -1072,18 +1084,24 @@ class KiwoomAPIClient:
         Args:
             adjusted: 수정주가 적용 여부 (upd_stkpc_tp)
         """
-        # 미국 휴장일을 감안해 필요 거래일보다 넉넉히 조회한다
-        start = (datetime.now() - timedelta(days=limit * 2 + 10)).strftime("%Y%m%d")
+        # strt_dt 는 '시작일' 이 아니라 기준일이다 — 그 날부터 과거로 내려온다.
+        # 실측 2026-12-03: 20일 전 날짜를 넣었더니 11/13~11/09 종가가 와서
+        # 리버스 별지점이 60.43 (실제 직전 5일 평균 39.19) 으로 계산됐다.
+        # 오늘을 기준일로 주고, 받은 뒤 날짜 내림차순으로 다시 정렬한다.
+        base = datetime.now().strftime("%Y%m%d")
         body = {
             "stex_tp": exchange,
             "stk_cd": ticker,
-            "strt_dt": start,
+            "strt_dt": base,
             "upd_stkpc_tp": "1" if adjusted else "0",
             "exrt_appl_tp": "0",      # 환율 미적용 (USD 원본)
         }
         data, _ = await self.request("usa06012", self.PATH_CHART, body)
+        raw = sorted(_pick_list(data), key=lambda r: str(r.get("dt", "")), reverse=True)
+        cutoff = completed_us_session_date()
+        raw = [r for r in raw if str(r.get("dt", "")) and str(r.get("dt", "")) <= cutoff]
         rows = []
-        for r in _pick_list(data)[:limit]:
+        for r in raw[:limit]:
             rows.append({
                 "dt": r.get("dt", ""),
                 "close": to_float(r.get("cur_prc")),

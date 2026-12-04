@@ -28,6 +28,11 @@ from core.tchart import (  # noqa: E402
 
 CFG = {"division": 40, "principal": 20000.0, "fee_rate": 0.0007, "is_active": True}
 
+# 테스트 기록은 2026년 9~10월 날짜로 고정돼 있다. 실제 오늘 날짜 기준 '최근 N개월' 을 쓰면
+# 12월부터는 9월 기록이 범위 밖으로 빠져 테스트가 날짜에 따라 깨진다 — 기준 달을 고정한다.
+import core.tchart as _tchart  # noqa: E402
+_tchart._months_back = lambda n: ["202606", "202607", "202608", "202609", "202610"][-n:]
+
 
 def _sm(history):
     sm = StateManager(Path(tempfile.mkdtemp()) / "data")
